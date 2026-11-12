@@ -175,7 +175,62 @@ def test_inspects_current_trial(tmp_path):
     assert result.arrays[0].axes[0].labels == ("confocal", "photodiode")
     assert result.arrays[0].axes[4].labels == ("forward", "reverse")
     assert "n_frames" in result.metadata_keys
+    assert result.metadata is not None
+    assert result.metadata["n_frames"] == 3
     assert not result.has_errors
+
+
+def test_full_text_shows_metadata_values(tmp_path, capsys):
+    path = tmp_path / "trial.fits"
+    _write_trial(path)
+
+    assert main([str(path)]) == 0
+    default_output = capsys.readouterr().out
+    assert "Metadata keys:" in default_output
+    assert "Metadata:" not in default_output
+
+    assert main([str(path), "--full"]) == 0
+    full_output = capsys.readouterr().out
+    assert "Metadata:" in full_output
+    assert "n_frames: 3" in full_output
+
+
+def test_full_json_includes_metadata_values(tmp_path, capsys):
+    path = tmp_path / "trial.fits"
+    _write_trial(path)
+
+    assert main([str(path), "--json"]) == 0
+    default_payload = json.loads(capsys.readouterr().out)
+    assert "metadata" not in default_payload[0]
+    assert "n_frames" in default_payload[0]["metadata_keys"]
+
+    assert main([str(path), "--json", "--full"]) == 0
+    full_payload = json.loads(capsys.readouterr().out)
+    assert full_payload[0]["metadata"]["n_frames"] == 3
+
+
+def test_full_html_includes_metadata_values(tmp_path, capsys):
+    path = tmp_path / "trial.fits"
+    _write_trial(path)
+
+    assert main([str(path), "--html", "--full"]) == 0
+    output = capsys.readouterr().out
+    assert "<h3>Metadata</h3>" in output
+    assert "&quot;n_frames&quot;: 3" in output
+
+
+def test_full_text_includes_legacy_manifest_payload(tmp_path, capsys):
+    path = tmp_path / "old_manifest.fits"
+    _write_old_manifest(path)
+
+    assert main([str(path)]) == 0
+    default_output = capsys.readouterr().out
+    assert "manifest_payload" not in default_output
+
+    assert main([str(path), "--full"]) == 0
+    full_output = capsys.readouterr().out
+    assert "manifest_payload" in full_output
+    assert '"n_frames": 3' in full_output
 
 
 def test_inspects_current_array(tmp_path):

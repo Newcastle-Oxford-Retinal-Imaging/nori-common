@@ -106,6 +106,7 @@ class InspectionResult:
     sidecar_status: str = "absent"
     arrays: list[ArrayReport] = field(default_factory=list)
     metadata_keys: list[str] = field(default_factory=list)
+    metadata: dict[str, Any] | None = None
     provenance: dict[str, Any] | None = None
     details: dict[str, Any] = field(default_factory=dict)
     issues: list[Issue] = field(default_factory=list)
@@ -118,8 +119,8 @@ class InspectionResult:
     def has_warnings(self) -> bool:
         return any(issue.severity == "warning" for issue in self.issues)
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
+    def to_dict(self, *, full: bool = False) -> dict[str, Any]:
+        payload = {
             "path": str(self.path),
             "kind": self.kind,
             "schema_name": self.schema_name,
@@ -132,6 +133,9 @@ class InspectionResult:
             "details": _jsonable(self.details),
             "issues": [issue.to_dict() for issue in self.issues],
         }
+        if full:
+            payload["metadata"] = _jsonable(self.metadata) if self.metadata else None
+        return payload
 
 
 def _jsonable(value: Any) -> Any:
@@ -741,12 +745,14 @@ def _inspect_schema(
 
     if manifest is not None:
         arrays = _arrays_from_manifest(manifest, data_hdus, issues)
+        metadata = dict(manifest.metadata)
         metadata_keys = sorted(str(key) for key in manifest.metadata)
         provenance = manifest.provenance.model_dump(mode="json")
         details = {"capabilities": manifest.capabilities}
     elif payload is not None:
         arrays = _arrays_from_legacy_manifest(payload, data_hdus, issues)
         raw_metadata = payload.get("metadata")
+        metadata = dict(raw_metadata) if isinstance(raw_metadata, Mapping) else None
         metadata_keys = (
             sorted(str(key) for key in raw_metadata)
             if isinstance(raw_metadata, Mapping)
@@ -759,6 +765,7 @@ def _inspect_schema(
         details = {"manifest_payload": payload}
     else:
         arrays = _generic_arrays(data_hdus)
+        metadata = None
         metadata_keys = []
         provenance = None
         details = {}
@@ -805,6 +812,7 @@ def _inspect_schema(
         sidecar_status=sidecar_status,
         arrays=arrays,
         metadata_keys=metadata_keys,
+        metadata=metadata,
         provenance=provenance,
         details=details,
         issues=issues,
@@ -1229,6 +1237,7 @@ def _inspect_raw(
             )
         ],
         metadata_keys=sorted(str(key) for key in metadata),
+        metadata=dict(metadata) if metadata else None,
         details={
             key: value
             for key, value in details.items()
@@ -1363,7 +1372,12 @@ def _result_status(result: InspectionResult) -> str:
     return "OK"
 
 
-def _render_text(results: Sequence[InspectionResult], *, summary: bool = False) -> str:
+def _render_text(
+    results: Sequence[InspectionResult],
+    *,
+    summary: bool = False,
+    full: bool = False,
+) -> str:
     lines: list[str] = []
     for result in results:
         if summary:
@@ -1384,7 +1398,11 @@ def _render_text(results: Sequence[InspectionResult], *, summary: bool = False) 
         if result.details:
             lines.append("Details:")
             for key, value in result.details.items():
-                if key == "manifest_payload" and isinstance(value, Mapping):
+                if (
+                    key == "manifest_payload"
+                    and isinstance(value, Mapping)
+                    and not full
+                ):
                     continue
                 lines.append(f"  {key}: {_format_value(value)}")
 
@@ -1405,7 +1423,11 @@ def _render_text(results: Sequence[InspectionResult], *, summary: bool = False) 
                     unit = f"  unit={axis.unit}" if axis.unit else ""
                     lines.append(f"    {axis.name}: {axis.size}{unit}{labels}")
 
-        if result.metadata_keys:
+        if full and result.metadata:
+            lines.append("Metadata:")
+            for key in sorted(result.metadata):
+                lines.append(f"  {key}: {_format_value(result.metadata[key])}")
+        elif result.metadata_keys:
             lines.append(f"Metadata keys: {', '.join(result.metadata_keys)}")
         if result.provenance:
             lines.append(f"Provenance: {_format_value(result.provenance)}")
@@ -1420,7 +1442,7 @@ def _render_text(results: Sequence[InspectionResult], *, summary: bool = False) 
     return "\n".join(lines).rstrip() + ("\n" if lines else "")
 
 
-def _render_html(results: Sequence[InspectionResult]) -> str:
+def _render_html(results: Sequence[InspectionResult], *, full: bool = False) -> str:
     parts = [
         "<!doctype html>",
         '<html><head><meta charset="utf-8">',
@@ -1480,7 +1502,23 @@ def _render_html(results: Sequence[InspectionResult]) -> str:
                         + "</td></tr>"
                     )
             parts.append("</tbody></table>")
-        if result.metadata_keys:
+        if full and result.details:
+            parts.append(
+                "<h3>Details</h3><pre>"
+                + html.escape(
+                    json.dumps(_jsonable(result.details), indent=2, sort_keys=True)
+                )
+                + "</pre>"
+            )
+        if full and result.metadata:
+            parts.append(
+                "<h3>Metadata</h3><pre>"
+                + html.escape(
+                    json.dumps(_jsonable(result.metadata), indent=2, sort_keys=True)
+                )
+                + "</pre>"
+            )
+        elif result.metadata_keys:
             parts.append(
                 "<p><strong>Metadata keys:</strong> "
                 + html.escape(", ".join(result.metadata_keys))
@@ -1488,7 +1526,7 @@ def _render_html(results: Sequence[InspectionResult]) -> str:
             )
         if result.provenance:
             parts.append(
-                "<pre>"
+                "<h3>Provenance</h3><pre>"
                 + html.escape(
                     json.dumps(_jsonable(result.provenance), indent=2, sort_keys=True)
                 )
@@ -1555,6 +1593,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="one line per file (text output only)",
     )
+    parser.add_argument(
+        "--full",
+        action="store_true",
+        help="show metadata values and full legacy manifest details",
+    )
     args = parser.parse_args(argv)
 
     files = _expand_paths(args.paths)
@@ -1566,11 +1609,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     results = [inspect_path(path) for path in files]
     if args.json:
-        print(json.dumps([result.to_dict() for result in results], indent=2))
+        print(
+            json.dumps([result.to_dict(full=args.full) for result in results], indent=2)
+        )
     elif args.html:
-        print(_render_html(results), end="")
+        print(_render_html(results, full=args.full), end="")
     else:
-        print(_render_text(results, summary=args.summary), end="")
+        print(_render_text(results, summary=args.summary, full=args.full), end="")
 
     has_errors = any(result.has_errors for result in results)
     has_warnings = any(result.has_warnings for result in results)

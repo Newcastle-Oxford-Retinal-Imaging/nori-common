@@ -6,11 +6,18 @@
 
 ```bash
 uv run nori-schema-inspect path/to/file.fits
+uv run nori-schema-inspect path/to/file.fits --full
 uv run nori-schema-inspect output/ --summary
 uv run nori-schema-inspect output/ --json
+uv run nori-schema-inspect output/ --json --full
 uv run nori-schema-inspect legacy.fits --strict
 uv run nori-schema-inspect output/ --html
 ```
+
+By default the text and HTML reports list metadata keys only. Add `--full` to
+show the metadata values, and to include the complete legacy manifest payload
+when one is present. With `--json`, `--full` adds a `metadata` mapping to each
+result.
 
 ## What it detects
 
