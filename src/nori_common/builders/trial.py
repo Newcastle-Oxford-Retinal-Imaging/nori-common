@@ -30,6 +30,23 @@ class TrialPayload:
     metadata: TrialMetadata
 
 
+def _validated_extras(
+    extras: Mapping[str, object] | None,
+    model: type,
+    label: str,
+) -> dict[str, object]:
+    """Return extras, rejecting keys that collide with known model fields."""
+    values = dict(extras or {})
+    known = set(model.model_fields)
+    known.update(field.alias for field in model.model_fields.values() if field.alias)
+    collisions = sorted(set(values) & known)
+    if collisions:
+        raise ValueError(
+            f"{label} extras collide with known fields: {', '.join(collisions)}"
+        )
+    return values
+
+
 def build_trial_payload(
     frames: np.ndarray,
     fit_parameters: np.ndarray,
@@ -44,11 +61,18 @@ def build_trial_payload(
     photodiode: PhotodiodeTransitionsData | None = None,
     channel_roles: Mapping[int, str] | None = None,
     schema_version: str = "1.0",
+    frame_extras: Mapping[str, object] | None = None,
+    metadata_extras: Mapping[str, object] | None = None,
 ) -> TrialPayload:
     """Build and validate a processed-trial payload.
 
     Frame and array descriptors are derived from the actual arrays; callers do
     not supply n_frames, n_pixels_*, or n_pixels_horizontal_int manually.
+
+    ``frame_extras`` are stored on the frame metadata and written as FITS
+    header cards. ``metadata_extras`` are stored on the trial metadata and
+    written to the manifest and sidecar. Both reject keys that collide with
+    known fields.
     """
     frames = np.asarray(frames)
     fit_parameters = np.asarray(fit_parameters)
@@ -64,6 +88,9 @@ def build_trial_payload(
     n_pixels_horizontal = int(frames.shape[3])
     n_pixels_horizontal_int = 2 * n_pixels_horizontal
 
+    frame_extras_dict = _validated_extras(frame_extras, FrameMetadata, "frame")
+    metadata_extras_dict = _validated_extras(metadata_extras, TrialMetadata, "metadata")
+
     frame_metadata = FrameMetadata(
         n_frames=n_frames,
         n_samples_original=n_samples_original,
@@ -74,6 +101,7 @@ def build_trial_payload(
         scanner_offset_y=scanner_offset[0],
         Non_flyback_start=non_flyback_rows[0],
         Non_flyback_end=non_flyback_rows[1],
+        **frame_extras_dict,
     )
 
     channel_roles_dict = dict(channel_roles or {})
@@ -128,6 +156,7 @@ def build_trial_payload(
         channel_roles=channel_roles_dict,
         pixel_scale=pixel_scale,
         photodiode=photodiode,
+        **metadata_extras_dict,
     )
 
     validate_trial_arrays(metadata, frames, fit_parameters, line_starts)

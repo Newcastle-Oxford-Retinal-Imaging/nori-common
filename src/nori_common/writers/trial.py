@@ -26,7 +26,8 @@ def _set_header_card(header: fits.Header, key: str, value: object) -> None:
 
 def _trial_manifest(payload: TrialPayload) -> Manifest:
     metadata = payload.metadata
-    metadata_dict: dict[str, object] = metadata.frame.to_header()
+    metadata_dict: dict[str, object] = dict(metadata.model_extra or {})
+    metadata_dict.update(metadata.frame.to_header())
     if metadata.channel_roles:
         metadata_dict["channel_roles"] = {
             str(index): role for index, role in metadata.channel_roles.items()
