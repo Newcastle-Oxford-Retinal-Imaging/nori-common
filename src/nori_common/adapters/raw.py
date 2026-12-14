@@ -77,6 +77,55 @@ def _pixel_scale(metadata: Mapping[str, Any]) -> PixelScaleData | None:
     return PixelScaleData(pixel_size_arcmin_x=float(x), pixel_size_arcmin_y=float(y))
 
 
+RAW_METADATA_VERSION = 2
+
+
+def validate_raw_metadata(metadata: Mapping[str, Any]) -> None:
+    """Validate an on-disk raw acquisition metadata mapping.
+
+    This is the acquisition-side half of the raw contract: a writer can
+    call it before saving (no array required) and the reader calls it
+    before building :class:`RawAcquisitionData`. It accepts the current
+    versioned layout (``metadata_version: 2``) and the legacy flat layout
+    (no metadata version), and rejects unknown versions and missing
+    required keys with :class:`SchemaError`.
+    """
+    if not isinstance(metadata, Mapping):
+        raise SchemaError("metadata", "raw acquisition")
+
+    version = metadata.get("metadata_version")
+    if version is not None:
+        try:
+            version_int = int(version)
+        except (TypeError, ValueError) as exc:
+            raise SchemaError("metadata_version", "raw acquisition") from exc
+        if version_int != RAW_METADATA_VERSION:
+            raise SchemaError("metadata_version", "raw acquisition")
+
+    channel_list = _channel_list(metadata)
+    _channel_roles(metadata, channel_list)
+
+    n_pixels_vertical = int(_required(metadata, "n_pixels_vertical"))
+    if n_pixels_vertical <= 0:
+        raise SchemaError("n_pixels_vertical", "raw acquisition")
+
+    horizontal = metadata.get("n_pixels_horizontal_float")
+    if horizontal is None:
+        horizontal = metadata.get("n_pixels_horizontal")
+    if horizontal is None or float(horizontal) <= 0:
+        raise SchemaError("n_pixels_horizontal_float", "raw acquisition")
+
+    sample_interval = float(_required(metadata, "time_interval"))
+    if sample_interval <= 0:
+        raise SchemaError("time_interval", "raw acquisition")
+
+    down_sample_ratio = int(metadata.get("down_sample_ratio", 1))
+    if down_sample_ratio < 1:
+        raise SchemaError("down_sample_ratio", "raw acquisition")
+
+    _frame_rate(metadata, n_pixels_vertical)
+
+
 class RawAcquisitionData(ArtifactBase):
     """Concrete raw acquisition capability object."""
 
@@ -259,6 +308,7 @@ class RawAcquisitionData(ArtifactBase):
 
 def from_metadata(data: np.ndarray, metadata: Mapping[str, Any]) -> RawAcquisitionData:
     """Build a raw acquisition from data and resolved metadata."""
+    validate_raw_metadata(metadata)
     if data.ndim != 2:
         raise SchemaError("data", "raw acquisition")
 
@@ -329,7 +379,4 @@ def read_raw_acquisition(
     versioned acquisition metadata layout; absent version means legacy flat
     metadata. Unknown versions fail loudly.
     """
-    version = metadata.get("metadata_version")
-    if version is not None and int(version) != 2:
-        raise SchemaError("metadata_version", "raw acquisition")
     return from_metadata(data, metadata)

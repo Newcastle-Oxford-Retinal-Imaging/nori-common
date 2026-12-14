@@ -146,3 +146,38 @@ def test_channel_list_must_match_data_rows():
 
     with pytest.raises(SchemaError):
         read_raw_acquisition(_data(), metadata)
+
+
+def test_validate_raw_metadata_accepts_current_and_legacy_layouts():
+    from nori_common.adapters import validate_raw_metadata
+
+    validate_raw_metadata(_flat_metadata())
+
+    metadata = _flat_metadata()
+    metadata.update(
+        {
+            "metadata_version": 2,
+            "system": "OXF",
+            "profile": "single_pd",
+            "wiring_name": "single_pd",
+        }
+    )
+    validate_raw_metadata(metadata)
+
+
+def test_validate_raw_metadata_rejects_unknown_version_without_data():
+    from nori_common.adapters import validate_raw_metadata
+
+    metadata = _flat_metadata()
+    metadata["metadata_version"] = 3
+    with pytest.raises(SchemaError):
+        validate_raw_metadata(metadata)
+
+
+def test_validate_raw_metadata_rejects_missing_geometry_without_data():
+    from nori_common.adapters import validate_raw_metadata
+
+    metadata = _flat_metadata()
+    del metadata["n_pixels_vertical"]
+    with pytest.raises(SchemaError):
+        validate_raw_metadata(metadata)
