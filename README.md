@@ -9,6 +9,8 @@ processing pipeline and downstream consumers.
 
 ## Install
 
+Python **3.11–3.15** are supported (tested in CI).
+
 ```bash
 uv sync --dev
 ```

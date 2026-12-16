@@ -4,6 +4,13 @@ version = "0.1.0"
 description = "Shared FITS I/O and norifmt schema utilities for AOSLO retinal imaging"
 readme = "README.md"
 requires-python = ">=3.11.0"
+classifiers = [
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+]
 dependencies = [
     "astropy>=7.2.0",
     "numpy>=2.4.1",
